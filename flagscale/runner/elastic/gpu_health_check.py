@@ -339,14 +339,10 @@ def test_tensor_parallel_group_c10d():
             )
         print(f"[Rank {rank}] Tensor parallel verification passed")
 
-    # Only do barrier if TP group has more than 1 process
-    # Single-process barriers can cause issues with some NCCL versions
-    if args.tensor_model_parallel_size > 1:
-        print(f"[Rank {rank}] Starting tensor parallel barrier...")
-        dist.barrier(group=tp_group)
-        print(f"[Rank {rank}] Tensor parallel barrier completed")
-    else:
-        print(f"[Rank {rank}] Skipping TP barrier (single-process group)")
+    # Use global barrier for consistency and to avoid potential NCCL issues
+    print(f"[Rank {rank}] Waiting at tensor parallel barrier...")
+    dist.barrier()
+    print(f"[Rank {rank}] Tensor parallel barrier completed")
 
     if rank == 0:
         print("Tensor parallel communication test completed successfully")
@@ -394,17 +390,11 @@ def test_data_parallel_group_c10d():
             )
         print(f"[Rank {rank}] Data parallel verification passed")
 
-    # Data parallel group should always have multiple processes when world_size > 1
-    # Only skip barrier if somehow the group is single-process
-    dp_group_size = world_size // (
-        args.tensor_model_parallel_size * args.pipeline_model_parallel_size
-    )
-    if dp_group_size > 1:
-        print(f"[Rank {rank}] Starting data parallel barrier...")
-        dist.barrier(group=dp_group)
-        print(f"[Rank {rank}] Data parallel barrier completed")
-    else:
-        print(f"[Rank {rank}] Skipping DP barrier (single-process group)")
+    # Use global barrier instead of DP group barrier to avoid NCCL issues
+    # with non-contiguous rank groups (e.g., [0,2,4,6], [1,3,5,7] when TP > 1)
+    print(f"[Rank {rank}] Waiting at data parallel barrier...")
+    dist.barrier()
+    print(f"[Rank {rank}] Data parallel barrier completed")
 
     if rank == 0:
         print("Data parallel communication test completed successfully")
@@ -463,12 +453,12 @@ def test_pipeline_parallel_group_c10d():
             )
         print(f"[Rank {rank}] Forward communication verified: {recv_tensor}")
 
-    # Only do barriers if PP group has more than 1 process
-    if pp_size > 1:
-        dist.barrier(pp_group)
-        print(f"[Rank {rank}] Forward pipeline barrier completed")
-    else:
-        print(f"[Rank {rank}] Skipping forward PP barrier (single-process group)")
+    # Use global barrier instead of PP group barrier to avoid NCCL issues
+    # with non-contiguous rank groups (e.g., [0,4], [1,5])
+    # NCCL barrier on non-contiguous groups can cause deadlock
+    print(f"[Rank {rank}] Waiting at forward pipeline barrier...")
+    dist.barrier()
+    print(f"[Rank {rank}] Forward pipeline barrier completed")
 
     # Backward communication test.
     print(f"[Rank {rank}] Starting backward pipeline communication test...")
@@ -488,14 +478,12 @@ def test_pipeline_parallel_group_c10d():
             )
         print(f"[Rank {rank}] Backward communication verified: {recv_tensor}")
 
-    if pp_size > 1:
-        dist.barrier(pp_group)
-        print(f"[Rank {rank}] Backward pipeline barrier completed")
-    else:
-        print(f"[Rank {rank}] Skipping backward PP barrier (single-process group)")
-
-    # Global barrier - always do this
+    # Use global barrier instead of PP group barrier to avoid NCCL issues
+    # with non-contiguous rank groups
+    print(f"[Rank {rank}] Waiting at backward pipeline barrier...")
     dist.barrier()
+    print(f"[Rank {rank}] Backward pipeline barrier completed")
+
     print(f"[Rank {rank}] Pipeline parallel test completed")
 
     if rank == 0:
