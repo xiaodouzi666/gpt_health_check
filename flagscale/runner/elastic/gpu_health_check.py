@@ -339,9 +339,13 @@ def test_tensor_parallel_group_c10d():
             )
         print(f"[Rank {rank}] Tensor parallel verification passed")
 
-    # Use global barrier for consistency and to avoid potential NCCL issues
+    # Ensure CUDA operations are complete before barrier
+    # NCCL operations are asynchronous from CPU perspective (Issue #129341)
+    torch.cuda.synchronize()
+
+    # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at tensor parallel barrier...")
-    dist.barrier()
+    dist.barrier(device_ids=[args.local_rank])
     print(f"[Rank {rank}] Tensor parallel barrier completed")
 
     if rank == 0:
@@ -390,10 +394,13 @@ def test_data_parallel_group_c10d():
             )
         print(f"[Rank {rank}] Data parallel verification passed")
 
-    # Use global barrier instead of DP group barrier to avoid NCCL issues
-    # with non-contiguous rank groups (e.g., [0,2,4,6], [1,3,5,7] when TP > 1)
+    # Ensure CUDA operations are complete before barrier
+    # NCCL operations are asynchronous from CPU perspective (Issue #129341)
+    torch.cuda.synchronize()
+
+    # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at data parallel barrier...")
-    dist.barrier()
+    dist.barrier(device_ids=[args.local_rank])
     print(f"[Rank {rank}] Data parallel barrier completed")
 
     if rank == 0:
@@ -453,11 +460,13 @@ def test_pipeline_parallel_group_c10d():
             )
         print(f"[Rank {rank}] Forward communication verified: {recv_tensor}")
 
-    # Use global barrier instead of PP group barrier to avoid NCCL issues
-    # with non-contiguous rank groups (e.g., [0,4], [1,5])
-    # NCCL barrier on non-contiguous groups can cause deadlock
+    # Ensure CUDA operations are complete before barrier
+    # NCCL send/recv are asynchronous from CPU perspective (Issue #129341)
+    torch.cuda.synchronize()
+
+    # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at forward pipeline barrier...")
-    dist.barrier()
+    dist.barrier(device_ids=[args.local_rank])
     print(f"[Rank {rank}] Forward pipeline barrier completed")
 
     # Backward communication test.
@@ -478,10 +487,13 @@ def test_pipeline_parallel_group_c10d():
             )
         print(f"[Rank {rank}] Backward communication verified: {recv_tensor}")
 
-    # Use global barrier instead of PP group barrier to avoid NCCL issues
-    # with non-contiguous rank groups
+    # Ensure CUDA operations are complete before barrier
+    # NCCL send/recv are asynchronous from CPU perspective (Issue #129341)
+    torch.cuda.synchronize()
+
+    # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at backward pipeline barrier...")
-    dist.barrier()
+    dist.barrier(device_ids=[args.local_rank])
     print(f"[Rank {rank}] Backward pipeline barrier completed")
 
     print(f"[Rank {rank}] Pipeline parallel test completed")
