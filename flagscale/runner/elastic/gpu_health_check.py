@@ -613,7 +613,8 @@ def test_communication():
     # Debug: Barrier before starting tests
     print(f"[Rank {rank}] About to do pre-test barrier", flush=True)
     try:
-        dist.barrier()
+        torch.cuda.synchronize()
+        dist.barrier(device_ids=[args.local_rank])
         print(f"[Rank {rank}] Pre-test barrier completed", flush=True)
     except Exception as e:
         print(f"[Rank {rank}] Pre-test barrier FAILED: {e}", flush=True)
@@ -630,7 +631,8 @@ def test_communication():
 
     # Global barrier before next test
     try:
-        dist.barrier()
+        torch.cuda.synchronize()
+        dist.barrier(device_ids=[args.local_rank])
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: Global barrier failed: {e}")
@@ -644,7 +646,8 @@ def test_communication():
 
     # Global barrier before next test
     try:
-        dist.barrier()
+        torch.cuda.synchronize()
+        dist.barrier(device_ids=[args.local_rank])
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: Global barrier failed: {e}")
@@ -658,7 +661,8 @@ def test_communication():
 
     # Final barrier
     try:
-        dist.barrier()
+        torch.cuda.synchronize()
+        dist.barrier(device_ids=[args.local_rank])
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: Final barrier failed: {e}")
@@ -724,7 +728,8 @@ def test_gpu_hardware():
         success = safe_test_execution(test_gpu_hardware_single, 'gpu_hardware', timeout_seconds=60)
 
     try:
-        dist.barrier()
+        torch.cuda.synchronize()
+        dist.barrier(device_ids=[args.local_rank])
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: GPU hardware test barrier failed: {e}")
@@ -919,7 +924,8 @@ def test_calculation():
                 print(f"⚠ Warning: Failed to gather {test_name} results: {e}")
 
         try:
-            dist.barrier()
+            torch.cuda.synchronize()
+            dist.barrier(device_ids=[args.local_rank])
         except Exception as e:
             if rank == 0:
                 print(f"⚠ Warning: Calculation test barrier failed: {e}")
