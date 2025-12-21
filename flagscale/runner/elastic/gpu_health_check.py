@@ -318,9 +318,6 @@ def test_tensor_parallel_group_c10d():
 
     print(f"[Rank {rank}] Starting tensor parallel test, TP group: {_TENSOR_GLOBAL_RANKS}")
 
-    # TODO: TEMPORARY - Force failure to test always_success fix. Remove after testing!
-    raise RuntimeError("FORCED FAILURE FOR TESTING - Remove this after verifying always_success fix")
-
     tensor = torch.tensor([rank], device=f'cuda:{args.local_rank}', dtype=torch.float32)
 
     print(f"[Rank {rank}] Created tensor: {tensor}, starting all_reduce...")
