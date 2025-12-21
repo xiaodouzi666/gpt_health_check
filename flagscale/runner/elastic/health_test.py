@@ -1,13 +1,10 @@
 """
-GPU Health Check (Stable / No TORCH_DISTRIBUTED_DEBUG=DETAIL Required)
+GPU Health Check (No TORCH_DISTRIBUTED_DEBUG=DETAIL Required)
 
-Key fixes vs your original version:
+Key fixes (main reasons why caused that issue):
 1) DO NOT pass device_id=... to dist.init_process_group() (can trigger NCCL init/split bugs).
 2) DO NOT use NCCL barrier at all for synchronization. Use GLOO monitored_barrier as the control-plane barrier.
 3) Pipeline P2P uses the PP NCCL group explicitly, and uses batch_isend_irecv to avoid ordering pitfalls.
-
-Run examples:
-  torchrun --nproc_per_node=8 gpu_health_check.py --tensor-model-parallel-size 2 --pipeline-model-parallel-size 2
 
 Optional envs (debug only):
   TORCH_SHOW_CPP_STACKTRACES=1
