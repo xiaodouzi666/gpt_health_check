@@ -1,6 +1,7 @@
 import multiprocessing
 import os
 import shlex
+import threading
 import time
 
 from datetime import datetime
@@ -472,9 +473,17 @@ class SSHTrainRunner(RunnerBase):
             logger.info(f"Running GPU health check on {host} (node_rank={node_rank})")
 
             try:
-                result = run_ssh_command(host, cmd_str, ssh_port, query=True)
-                # SSH command returns subprocess.CompletedProcess or similar
-                return result.returncode == 0 if hasattr(result, 'returncode') else True
+                # Use background=False to wait for the health check to complete
+                # and get the actual return code
+                result = run_ssh_command(host, cmd_str, ssh_port, query=True, background=False)
+                success = result.returncode == 0 if hasattr(result, 'returncode') else False
+                if not success:
+                    logger.error(f"GPU health check failed on {host}: returncode={result.returncode}")
+                    if hasattr(result, 'stdout') and result.stdout:
+                        logger.error(f"stdout: {result.stdout}")
+                    if hasattr(result, 'stderr') and result.stderr:
+                        logger.error(f"stderr: {result.stderr}")
+                return success
             except Exception as e:
                 logger.error(f"Failed to run GPU health check on {host}: {e}")
                 return False
@@ -504,7 +513,9 @@ class SSHTrainRunner(RunnerBase):
         runner_config = self.config.experiment.runner
 
         if self.resources is not None:
-            # Multi-node mode: run health check on each node
+            # Multi-node mode: run health check on each node IN PARALLEL
+            # This is critical because distributed health checks use NCCL barriers
+            # which require all nodes to start simultaneously
             nnodes_from_hostfile = len(self.resources.keys())
             nnodes_from_args = runner_config.get("nnodes", None)
             nnodes = get_nnodes(nnodes_from_hostfile, nnodes_from_args)
@@ -514,10 +525,10 @@ class SSHTrainRunner(RunnerBase):
             master_addr = runner_config.get("master_addr", available_ip)
             master_port = runner_config.get("master_port", 29500)
 
-            logger.info(f"Running GPU health check across {nnodes} nodes")
+            logger.info(f"Running GPU health check across {nnodes} nodes in parallel")
 
-            # Run health check on each node with proper node_rank
-            all_results = []
+            # Prepare node information for parallel execution
+            node_configs = []
             for node_rank, (host, resource_info) in enumerate(self.resources.items()):
                 if node_rank >= nnodes:
                     break
@@ -538,19 +549,57 @@ class SSHTrainRunner(RunnerBase):
                     nproc_from_hostfile, nproc_from_args, num_visible_devices
                 )
 
-                logger.info(f"Checking node {node_rank} ({host}) with {nproc_per_node} GPUs")
+                node_configs.append({
+                    'host': host,
+                    'node_rank': node_rank,
+                    'nproc_per_node': nproc_per_node,
+                })
+                logger.info(f"Preparing node {node_rank} ({host}) with {nproc_per_node} GPUs")
 
-                result = self._run_gpu_health_check_on_node(
-                    host, node_rank, master_addr, master_port, nnodes, nproc_per_node
-                )
-                all_results.append(result)
+            # Run health checks on all nodes in parallel using threads
+            results = {}
+            threads = []
 
-                if not result:
-                    logger.error(f"GPU health check failed on node {node_rank} ({host})")
-                    return False
+            def run_health_check_thread(node_config):
+                host = node_config['host']
+                node_rank = node_config['node_rank']
+                nproc_per_node = node_config['nproc_per_node']
+                try:
+                    result = self._run_gpu_health_check_on_node(
+                        host, node_rank, master_addr, master_port, nnodes, nproc_per_node
+                    )
+                    results[node_rank] = {'host': host, 'success': result}
+                except Exception as e:
+                    logger.error(f"Exception in health check thread for node {node_rank} ({host}): {e}")
+                    results[node_rank] = {'host': host, 'success': False}
 
-            logger.info("GPU health check passed on all nodes")
-            return all(all_results)
+            # Start all threads simultaneously
+            for node_config in node_configs:
+                t = threading.Thread(target=run_health_check_thread, args=(node_config,))
+                threads.append(t)
+                t.start()
+
+            # Wait for all threads to complete
+            for t in threads:
+                t.join()
+
+            # Check results and report
+            all_passed = True
+            for node_rank in sorted(results.keys()):
+                result_info = results[node_rank]
+                host = result_info['host']
+                success = result_info['success']
+                if success:
+                    logger.info(f"GPU health check PASSED on node {node_rank} ({host})")
+                else:
+                    logger.error(f"GPU health check FAILED on node {node_rank} ({host})")
+                    all_passed = False
+
+            if all_passed:
+                logger.info("GPU health check passed on all nodes")
+            else:
+                logger.error("GPU health check failed on one or more nodes")
+            return all_passed
 
         else:
             # Single-node mode

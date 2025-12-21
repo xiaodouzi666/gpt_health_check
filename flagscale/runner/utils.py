@@ -186,11 +186,34 @@ def run_local_command(cmd, dryrun=False, query=False):
             sys.exit(result.returncode)
 
 
-def run_ssh_command(host, cmd, port=None, dryrun=False, query=False):
-    if port:
-        ssh_cmd = f"ssh -f -n -p {port} {host} '{cmd}'"
+def run_ssh_command(host, cmd, port=None, dryrun=False, query=False, background=True):
+    """Run a command on a remote host via SSH.
+
+    Args:
+        host: The remote host to connect to.
+        cmd: The command to execute on the remote host.
+        port: SSH port (default: None, uses default SSH port).
+        dryrun: If True, only log the command without executing.
+        query: If True, return the result without exiting on failure.
+        background: If True (default), run SSH with -f -n flags (background mode).
+                   If False, run SSH in foreground and wait for completion.
+
+    Returns:
+        If query=True, returns the subprocess.CompletedProcess result.
+    """
+    if background:
+        # Background mode: SSH goes to background before command execution
+        if port:
+            ssh_cmd = f"ssh -f -n -p {port} {host} '{cmd}'"
+        else:
+            ssh_cmd = f"ssh -f -n {host} '{cmd}'"
     else:
-        ssh_cmd = f"ssh -f -n {host} '{cmd}'"
+        # Foreground mode: wait for command to complete
+        if port:
+            ssh_cmd = f"ssh -p {port} {host} '{cmd}'"
+        else:
+            ssh_cmd = f"ssh {host} '{cmd}'"
+
     if not query:
         logger.info(f"Running the ssh command: {ssh_cmd}")
     if dryrun:
@@ -198,13 +221,13 @@ def run_ssh_command(host, cmd, port=None, dryrun=False, query=False):
     result = subprocess.run(
         ssh_cmd,
         shell=True,
-        check=True,
+        check=False,  # Don't raise exception, let caller handle returncode
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
     )
-    if result.returncode != 0:
+    if result.returncode != 0 and not query:
         print(f"SSH command {ssh_cmd} failed with return code {result.returncode}.")
         print(f"Output: {result.stdout}")
         print(f"Error: {result.stderr}")
