@@ -17,6 +17,11 @@ Features:
 
 import argparse
 import os
+
+# Set TORCH_DISTRIBUTED_DEBUG=DETAIL to enable extra synchronization
+# This is required to avoid NCCL barrier issues with non-contiguous rank groups
+os.environ['TORCH_DISTRIBUTED_DEBUG'] = 'DETAIL'
+
 import signal
 import threading
 import time
@@ -46,21 +51,6 @@ _TEST_RESULTS = {
     'computation': {'status': 'pending', 'error': None},
     'ecc_error': {'status': 'pending', 'error': None},
 }
-
-
-def safe_barrier(local_rank):
-    """
-    A safe barrier implementation using all_reduce instead of dist.barrier().
-
-    dist.barrier(device_ids=...) can cause SIGSEGV on some PyTorch versions.
-    Using all_reduce as a barrier is more stable because it's a well-tested
-    collective operation.
-    """
-    torch.cuda.synchronize()
-    # Use a dummy tensor for all_reduce to synchronize all processes
-    sync_tensor = torch.ones(1, device=f'cuda:{local_rank}')
-    dist.all_reduce(sync_tensor, op=dist.ReduceOp.SUM)
-    torch.cuda.synchronize()
 
 
 class TimeoutError(Exception):
@@ -360,7 +350,7 @@ def test_tensor_parallel_group_c10d():
 
     # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at tensor parallel barrier...")
-    safe_barrier(args.local_rank)
+    dist.barrier(device_ids=[args.local_rank])
     print(f"[Rank {rank}] Tensor parallel barrier completed")
 
     if rank == 0:
@@ -415,7 +405,7 @@ def test_data_parallel_group_c10d():
 
     # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at data parallel barrier...")
-    safe_barrier(args.local_rank)
+    dist.barrier(device_ids=[args.local_rank])
     print(f"[Rank {rank}] Data parallel barrier completed")
 
     if rank == 0:
@@ -459,26 +449,15 @@ def test_pipeline_parallel_group_c10d():
 
     # Forward communication test.
     print(f"[Rank {rank}] Starting forward pipeline communication test...")
-    send_op = None
-    recv_op = None
-
     if next_rank is not None:
         send_tensor = torch.tensor([rank, pp_rank], device=device, dtype=torch.float32)
         print(f"[Rank {rank}] Sending {send_tensor} to rank {next_rank}")
-        send_op = dist.isend(send_tensor, dst=next_rank)
+        dist.send(send_tensor, dst=next_rank)
 
     if prev_rank is not None:
         recv_tensor = torch.zeros(2, device=device, dtype=torch.float32)
         print(f"[Rank {rank}] Receiving from rank {prev_rank}")
-        recv_op = dist.irecv(recv_tensor, src=prev_rank)
-
-    # Wait for async operations to complete
-    if send_op is not None:
-        send_op.wait()
-    if recv_op is not None:
-        recv_op.wait()
-
-    if prev_rank is not None:
+        dist.recv(recv_tensor, src=prev_rank)
         expected_tensor = torch.tensor([prev_rank, pp_rank - 1], device=device, dtype=torch.float32)
         if not torch.allclose(recv_tensor, expected_tensor):
             raise AssertionError(
@@ -492,31 +471,20 @@ def test_pipeline_parallel_group_c10d():
 
     # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at forward pipeline barrier...")
-    safe_barrier(args.local_rank)
+    dist.barrier(device_ids=[args.local_rank])
     print(f"[Rank {rank}] Forward pipeline barrier completed")
 
     # Backward communication test.
     print(f"[Rank {rank}] Starting backward pipeline communication test...")
-    send_op = None
-    recv_op = None
-
     if prev_rank is not None:
         send_tensor = torch.tensor([rank, pp_rank], device=device, dtype=torch.float32)
         print(f"[Rank {rank}] Sending {send_tensor} to rank {prev_rank}")
-        send_op = dist.isend(send_tensor, dst=prev_rank)
+        dist.send(send_tensor, dst=prev_rank)
 
     if next_rank is not None:
         recv_tensor = torch.zeros(2, device=device, dtype=torch.float32)
         print(f"[Rank {rank}] Receiving from rank {next_rank}")
-        recv_op = dist.irecv(recv_tensor, src=next_rank)
-
-    # Wait for async operations to complete
-    if send_op is not None:
-        send_op.wait()
-    if recv_op is not None:
-        recv_op.wait()
-
-    if next_rank is not None:
+        dist.recv(recv_tensor, src=next_rank)
         expected_tensor = torch.tensor([next_rank, pp_rank + 1], device=device, dtype=torch.float32)
         if not torch.allclose(recv_tensor, expected_tensor):
             raise AssertionError(
@@ -530,7 +498,7 @@ def test_pipeline_parallel_group_c10d():
 
     # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at backward pipeline barrier...")
-    safe_barrier(args.local_rank)
+    dist.barrier(device_ids=[args.local_rank])
     print(f"[Rank {rank}] Backward pipeline barrier completed")
 
     print(f"[Rank {rank}] Pipeline parallel test completed")
@@ -650,8 +618,7 @@ def test_communication():
     # Debug: Barrier before starting tests
     print(f"[Rank {rank}] About to do pre-test barrier", flush=True)
     try:
-        torch.cuda.synchronize()
-        safe_barrier(args.local_rank)
+        dist.barrier()
         print(f"[Rank {rank}] Pre-test barrier completed", flush=True)
     except Exception as e:
         print(f"[Rank {rank}] Pre-test barrier FAILED: {e}", flush=True)
@@ -668,8 +635,7 @@ def test_communication():
 
     # Global barrier before next test
     try:
-        torch.cuda.synchronize()
-        safe_barrier(args.local_rank)
+        dist.barrier()
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: Global barrier failed: {e}")
@@ -683,8 +649,7 @@ def test_communication():
 
     # Global barrier before next test
     try:
-        torch.cuda.synchronize()
-        safe_barrier(args.local_rank)
+        dist.barrier()
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: Global barrier failed: {e}")
@@ -698,8 +663,7 @@ def test_communication():
 
     # Final barrier
     try:
-        torch.cuda.synchronize()
-        safe_barrier(args.local_rank)
+        dist.barrier()
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: Final barrier failed: {e}")
@@ -765,8 +729,7 @@ def test_gpu_hardware():
         success = safe_test_execution(test_gpu_hardware_single, 'gpu_hardware', timeout_seconds=60)
 
     try:
-        torch.cuda.synchronize()
-        safe_barrier(args.local_rank)
+        dist.barrier()
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: GPU hardware test barrier failed: {e}")
@@ -961,8 +924,7 @@ def test_calculation():
                 print(f"⚠ Warning: Failed to gather {test_name} results: {e}")
 
         try:
-            torch.cuda.synchronize()
-            safe_barrier(args.local_rank)
+            dist.barrier()
         except Exception as e:
             if rank == 0:
                 print(f"⚠ Warning: Calculation test barrier failed: {e}")
