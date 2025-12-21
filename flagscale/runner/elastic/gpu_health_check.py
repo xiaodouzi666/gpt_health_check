@@ -318,6 +318,9 @@ def test_tensor_parallel_group_c10d():
 
     print(f"[Rank {rank}] Starting tensor parallel test, TP group: {_TENSOR_GLOBAL_RANKS}")
 
+    # TODO: TEMPORARY - Force failure to test always_success fix. Remove after testing!
+    raise RuntimeError("FORCED FAILURE FOR TESTING - Remove this after verifying always_success fix")
+
     tensor = torch.tensor([rank], device=f'cuda:{args.local_rank}', dtype=torch.float32)
 
     print(f"[Rank {rank}] Created tensor: {tensor}, starting all_reduce...")
@@ -1089,6 +1092,12 @@ def main():
         # Print final summary
         if rank == 0:
             print_test_summary()
+
+        # Return non-zero exit code if any test failed
+        failed_count = sum(1 for r in _TEST_RESULTS.values() if r['status'] == 'failed')
+        if failed_count > 0:
+            import sys
+            sys.exit(1)
 
 
 if __name__ == "__main__":
