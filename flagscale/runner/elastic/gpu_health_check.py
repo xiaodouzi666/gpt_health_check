@@ -444,15 +444,26 @@ def test_pipeline_parallel_group_c10d():
 
     # Forward communication test.
     print(f"[Rank {rank}] Starting forward pipeline communication test...")
+    send_op = None
+    recv_op = None
+
     if next_rank is not None:
         send_tensor = torch.tensor([rank, pp_rank], device=device, dtype=torch.float32)
         print(f"[Rank {rank}] Sending {send_tensor} to rank {next_rank}")
-        dist.send(send_tensor, dst=next_rank)
+        send_op = dist.isend(send_tensor, dst=next_rank)
 
     if prev_rank is not None:
         recv_tensor = torch.zeros(2, device=device, dtype=torch.float32)
         print(f"[Rank {rank}] Receiving from rank {prev_rank}")
-        dist.recv(recv_tensor, src=prev_rank)
+        recv_op = dist.irecv(recv_tensor, src=prev_rank)
+
+    # Wait for async operations to complete
+    if send_op is not None:
+        send_op.wait()
+    if recv_op is not None:
+        recv_op.wait()
+
+    if prev_rank is not None:
         expected_tensor = torch.tensor([prev_rank, pp_rank - 1], device=device, dtype=torch.float32)
         if not torch.allclose(recv_tensor, expected_tensor):
             raise AssertionError(
@@ -471,15 +482,26 @@ def test_pipeline_parallel_group_c10d():
 
     # Backward communication test.
     print(f"[Rank {rank}] Starting backward pipeline communication test...")
+    send_op = None
+    recv_op = None
+
     if prev_rank is not None:
         send_tensor = torch.tensor([rank, pp_rank], device=device, dtype=torch.float32)
         print(f"[Rank {rank}] Sending {send_tensor} to rank {prev_rank}")
-        dist.send(send_tensor, dst=prev_rank)
+        send_op = dist.isend(send_tensor, dst=prev_rank)
 
     if next_rank is not None:
         recv_tensor = torch.zeros(2, device=device, dtype=torch.float32)
         print(f"[Rank {rank}] Receiving from rank {next_rank}")
-        dist.recv(recv_tensor, src=next_rank)
+        recv_op = dist.irecv(recv_tensor, src=next_rank)
+
+    # Wait for async operations to complete
+    if send_op is not None:
+        send_op.wait()
+    if recv_op is not None:
+        recv_op.wait()
+
+    if next_rank is not None:
         expected_tensor = torch.tensor([next_rank, pp_rank + 1], device=device, dtype=torch.float32)
         if not torch.allclose(recv_tensor, expected_tensor):
             raise AssertionError(
