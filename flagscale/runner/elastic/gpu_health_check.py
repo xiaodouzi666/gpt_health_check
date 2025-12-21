@@ -48,6 +48,21 @@ _TEST_RESULTS = {
 }
 
 
+def safe_barrier(local_rank):
+    """
+    A safe barrier implementation using all_reduce instead of dist.barrier().
+
+    dist.barrier(device_ids=...) can cause SIGSEGV on some PyTorch versions.
+    Using all_reduce as a barrier is more stable because it's a well-tested
+    collective operation.
+    """
+    torch.cuda.synchronize()
+    # Use a dummy tensor for all_reduce to synchronize all processes
+    sync_tensor = torch.ones(1, device=f'cuda:{local_rank}')
+    dist.all_reduce(sync_tensor, op=dist.ReduceOp.SUM)
+    torch.cuda.synchronize()
+
+
 class TimeoutError(Exception):
     pass
 
@@ -345,7 +360,7 @@ def test_tensor_parallel_group_c10d():
 
     # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at tensor parallel barrier...")
-    dist.barrier(device_ids=[args.local_rank])
+    safe_barrier(args.local_rank)
     print(f"[Rank {rank}] Tensor parallel barrier completed")
 
     if rank == 0:
@@ -400,7 +415,7 @@ def test_data_parallel_group_c10d():
 
     # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at data parallel barrier...")
-    dist.barrier(device_ids=[args.local_rank])
+    safe_barrier(args.local_rank)
     print(f"[Rank {rank}] Data parallel barrier completed")
 
     if rank == 0:
@@ -477,7 +492,7 @@ def test_pipeline_parallel_group_c10d():
 
     # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at forward pipeline barrier...")
-    dist.barrier(device_ids=[args.local_rank])
+    safe_barrier(args.local_rank)
     print(f"[Rank {rank}] Forward pipeline barrier completed")
 
     # Backward communication test.
@@ -515,7 +530,7 @@ def test_pipeline_parallel_group_c10d():
 
     # Use device_ids to ensure correct GPU selection (Issue #53658)
     print(f"[Rank {rank}] Waiting at backward pipeline barrier...")
-    dist.barrier(device_ids=[args.local_rank])
+    safe_barrier(args.local_rank)
     print(f"[Rank {rank}] Backward pipeline barrier completed")
 
     print(f"[Rank {rank}] Pipeline parallel test completed")
@@ -636,7 +651,7 @@ def test_communication():
     print(f"[Rank {rank}] About to do pre-test barrier", flush=True)
     try:
         torch.cuda.synchronize()
-        dist.barrier(device_ids=[args.local_rank])
+        safe_barrier(args.local_rank)
         print(f"[Rank {rank}] Pre-test barrier completed", flush=True)
     except Exception as e:
         print(f"[Rank {rank}] Pre-test barrier FAILED: {e}", flush=True)
@@ -654,7 +669,7 @@ def test_communication():
     # Global barrier before next test
     try:
         torch.cuda.synchronize()
-        dist.barrier(device_ids=[args.local_rank])
+        safe_barrier(args.local_rank)
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: Global barrier failed: {e}")
@@ -669,7 +684,7 @@ def test_communication():
     # Global barrier before next test
     try:
         torch.cuda.synchronize()
-        dist.barrier(device_ids=[args.local_rank])
+        safe_barrier(args.local_rank)
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: Global barrier failed: {e}")
@@ -684,7 +699,7 @@ def test_communication():
     # Final barrier
     try:
         torch.cuda.synchronize()
-        dist.barrier(device_ids=[args.local_rank])
+        safe_barrier(args.local_rank)
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: Final barrier failed: {e}")
@@ -751,7 +766,7 @@ def test_gpu_hardware():
 
     try:
         torch.cuda.synchronize()
-        dist.barrier(device_ids=[args.local_rank])
+        safe_barrier(args.local_rank)
     except Exception as e:
         if rank == 0:
             print(f"⚠ Warning: GPU hardware test barrier failed: {e}")
@@ -947,7 +962,7 @@ def test_calculation():
 
         try:
             torch.cuda.synchronize()
-            dist.barrier(device_ids=[args.local_rank])
+            safe_barrier(args.local_rank)
         except Exception as e:
             if rank == 0:
                 print(f"⚠ Warning: Calculation test barrier failed: {e}")
